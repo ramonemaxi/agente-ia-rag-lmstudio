@@ -1,0 +1,19 @@
+Este es un documento de ejemplo para el agente IA con RAG.
+
+Contiene varias secciones de texto plano destinadas a probar la ingesta de archivos `.txt`, la indexación mediante TF‑IDF y la recuperación de pasajes relevantes durante una conversación.
+
+Sección 1: Objetivo
+El objetivo es permitir que el agente responda preguntas haciendo uso de fragmentos del documento cuando sea pertinente, citando o parafraseando pasajes relevantes.
+
+Sección 2: Contenido
+- El sistema usa una base de datos SQLite para almacenar documentos, sesiones y mensajes.
+- Los documentos se trocean en chunks de ~800 caracteres.
+- Se construye un índice TF‑IDF en memoria y se consulta por similitud coseno.
+
+Sección 3: LM Studio
+El agente se conecta a un modelo alojado en LM Studio mediante una API compatible con OpenAI (por defecto en http://localhost:1234/v1). Se puede ajustar el modelo y la URL mediante variables de entorno.
+
+Sección 4: Prompt adicional
+Además del prompt estándar del sistema, el usuario puede definir un "prompt adicional" para adaptar el comportamiento del agente a su caso de uso.
+
+Fin del documento de ejemplo.

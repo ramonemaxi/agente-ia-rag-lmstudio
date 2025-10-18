@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Chat Cliente · Agente IA</title>
+  <style>
+    :root{ color-scheme: dark; }
+    body{ margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; background:#0b1020; color:#e7e9ee; }
+    .wrap{ max-width: 720px; margin: 0 auto; padding: 12px; }
+    .card{ background:#121836; border:1px solid #2a3366; border-radius:12px; overflow:hidden; }
+    .header{ padding:12px 14px; border-bottom:1px solid #2a3366; display:flex; align-items:center; gap:8px; }
+    .pill{ font-size:12px; background:#0e1430; border:1px solid #2a3366; padding:4px 8px; border-radius:999px; }
+    .messages{ height: 60vh; overflow:auto; padding:12px; display:flex; flex-direction:column; gap:10px; }
+    .msg{ max-width:85%; padding:10px 12px; border-radius:12px; white-space: pre-wrap; }
+    .msg.user{ align-self:flex-end; background:#273191; }
+    .msg.assistant{ align-self:flex-start; background:#0e1430; border:1px solid #2a3366; }
+    .msg.admin{ align-self:flex-start; background:#14300e; border:1px solid #2a662a; }
+    .composer{ display:grid; grid-template-columns: 1fr auto; gap:8px; padding:12px; border-top:1px solid #2a3366; }
+    input,button{ background:#0e1430; color:#eef1ff; border:1px solid #2a3366; border-radius:8px; padding:10px; font: inherit; }
+    button{ background:#3542b7; border-color:#5160ff; cursor:pointer; }
+    .muted{ color:#9aa3c7; font-size:12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="header">
+        <strong>Chat con Agente</strong>
+        <span id="lbl-session" class="pill">sin sesión</span>
+        <span id="lbl-taken" class="pill">libre</span>
+      </div>
+      <div id="messages" class="messages"></div>
+      <div class="composer">
+        <input id="inp" placeholder="Escribe tu mensaje..."/>
+        <button id="btn">Enviar</button>
+      </div>
+    </div>
+    <div class="muted" style="padding:8px 6px;">Este chat se conecta al servidor FastAPI del agente y puede ser embebido en un iframe.</div>
+  </div>
+<script>
+  const api = {
+    async sendChat({message, session_id}){ const r = await fetch('http://localhost:8000/api/chat',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({message, session_id})}); if(!r.ok) throw new Error(await r.text()); return r.json(); },
+    async msgs(id){ return fetch(`http://localhost:8000/api/sessions/${id}/messages`).then(r=>r.json()); },
+    async info(id){ return fetch(`http://localhost:8000/api/sessions/${id}`).then(r=>r.json()); }
+  };
+  const SKEY = 'agente_session_id';
+  let sessionId = localStorage.getItem(SKEY) || null;
+  let polling = null;
+
+  function el(id){ return document.getElementById(id); }
+  function addMsg(role, text){ const d = document.createElement('div'); d.className='msg '+role; d.textContent = text; el('messages').appendChild(d); el('messages').scrollTop = el('messages').scrollHeight; }
+  function setBadges(info){ el('lbl-session').textContent = sessionId ? ('sesión '+sessionId.slice(0,8)) : 'sin sesión'; el('lbl-taken').textContent = info && info.taken_by_admin ? 'tomada por admin' : 'libre'; }
+
+  async function syncMessages(){ if(!sessionId) return; try { const list = await api.msgs(sessionId); el('messages').innerHTML=''; list.forEach(m=>addMsg(m.role, m.content)); const info = await api.info(sessionId); setBadges(info);} catch(e){ /* ignore */ } }
+
+  async function send(){ const t = el('inp').value.trim(); if(!t) return; addMsg('user', t); el('inp').value=''; el('btn').disabled=true; try { const res = await api.sendChat({message:t, session_id: sessionId}); if(!sessionId){ sessionId = res.session_id; localStorage.setItem(SKEY, sessionId); } setBadges(res); if(res.reply){ addMsg('assistant', res.reply); } } catch(e){ alert('Error: '+e.message); } finally { el('btn').disabled=false; }}
+
+  el('btn').onclick = send;
+  el('inp').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); send(); }});
+
+  (async ()=>{ if(sessionId){ await syncMessages(); } setBadges({taken_by_admin:false}); polling = setInterval(syncMessages, 3000); })();
+</script>
+</body>
+</html>

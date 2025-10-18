@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Agente IA · LM Studio + RAG</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; margin: 0; background: #0b1020; color: #e7e9ee; }
+    header { padding: 16px 20px; background: #121836; border-bottom: 1px solid #2a3366; }
+    header h1 { margin: 0; font-size: 18px; }
+    .container { display: grid; grid-template-columns: 320px 1fr 360px; gap: 12px; padding: 12px; }
+    .card { background: #121836; border: 1px solid #2a3366; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+    .card h2 { margin: 0; font-size: 14px; padding: 12px 14px; border-bottom: 1px solid #2a3366; color: #aab3ff; letter-spacing: .3px; text-transform: uppercase; }
+    .card .body { padding: 12px; gap: 8px; display: flex; flex-direction: column; }
+    input, textarea, button, select { background: #0e1430; color: #eef1ff; border: 1px solid #2a3366; border-radius: 8px; padding: 10px; font: inherit; }
+    button { background: #3542b7; border-color: #5160ff; cursor: pointer; }
+    button.secondary { background: #0e1430; }
+    button:disabled { opacity: .6; cursor: not-allowed; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .muted { color: #9aa3c7; font-size: 12px; }
+    .list { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow: auto; }
+    .list .item { padding: 8px; border: 1px solid #233073; border-radius: 8px; cursor: pointer; }
+    .list .item.active { outline: 2px solid #6b79ff; }
+    .chat { display: flex; flex-direction: column; height: 100%; }
+    .messages { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 85%; padding: 10px 12px; border-radius: 12px; white-space: pre-wrap; }
+    .msg.user { align-self: flex-end; background: #273191; }
+    .msg.assistant { align-self: flex-start; background: #0e1430; border: 1px solid #2a3366; }
+    .msg.admin { align-self: flex-start; background: #14300e; border: 1px solid #2a662a; }
+    .composer { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 12px; border-top: 1px solid #2a3366; }
+    .pill { font-size: 12px; background: #0e1430; border: 1px solid #2a3366; padding: 4px 8px; border-radius: 999px; }
+    .ctx { font-size: 12px; color: #9aa3c7; }
+    .footer { padding: 10px 12px; border-top: 1px solid #2a3366; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #0a0f25; padding: 8px; border-radius: 8px; border: 1px solid #1e2859; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Agente IA · LM Studio + RAG</h1>
+</header>
+<div class="container">
+  <section class="card">
+    <h2>Conversaciones</h2>
+    <div class="body">
+      <div class="row">
+        <button id="btn-new" class="secondary">Nueva sesión</button>
+        <span id="lbl-session" class="pill">sin sesión</span>
+      </div>
+      <div class="list" id="sessions"></div>
+    </div>
+    <div class="footer">
+      <div class="muted">Historial guardado en SQLite</div>
+    </div>
+  </section>
+
+  <section class="card chat">
+    <h2>Chat</h2>
+    <div class="row" style="padding: 8px 12px; border-bottom: 1px solid #2a3366; gap: 12px;">
+      <span id="lbl-taken" class="pill">libre</span>
+      <button id="btn-toggle-take" class="secondary">Tomar</button>
+    </div>
+    <div class="messages" id="messages"></div>
+    <div class="composer">
+      <input id="inp-message" placeholder="Escribe un mensaje..."/>
+      <button id="btn-send">Enviar</button>
+    </div>
+    <div class="footer">
+      <span class="muted">El agente usa contexto de los documentos .txt más relevantes</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Documentos y Prompt</h2>
+    <div class="body">
+      <div>
+        <div class="muted">Subir documento .txt</div>
+        <div class="row">
+          <input type="file" id="file" accept=".txt"/>
+          <button id="btn-upload" class="secondary">Cargar</button>
+        </div>
+        <div id="docs" class="list" style="max-height: 120px;"></div>
+      </div>
+      <div>
+        <div class="muted">Prompt adicional</div>
+        <textarea id="ta-prompt" rows="6" placeholder="Instrucciones adicionales para el agente..."></textarea>
+        <div class="row">
+          <button id="btn-save-prompt">Guardar</button>
+          <span id="prompt-status" class="muted"></span>
+        </div>
+      </div>
+      <div class="muted">Configurar LM Studio: por defecto http://localhost:1234/v1. Cambiar con env LM_BASE_URL y LM_MODEL.</div>
+    </div>
+  </section>
+</div>
+
+<script>
+  const api = {
+    async listSessions() { return fetch('/api/sessions').then(r=>r.json()); },
+    async getMessages(id) { return fetch(`/api/sessions/${id}/messages`).then(r=>r.json()); },
+    async sessionInfo(id) { return fetch(`/api/sessions/${id}`).then(r=>r.json()); },
+    async takeover(id, taken) { 
+      const res = await fetch(`/api/sessions/${id}/takeover`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ taken }) });
+      if(!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+    async sendChat({message, session_id, from_admin=false}) {
+      const res = await fetch('/api/chat', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ message, session_id, from_admin }) });
+      if(!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+    async ingest(file) {
+      const fd = new FormData(); fd.append('file', file);
+      const res = await fetch('/api/ingest', { method:'POST', body: fd });
+      if(!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+    async listDocs() { return fetch('/api/docs').then(r=>r.json()); },
+    async getPrompt() { return fetch('/api/prompt').then(r=>r.json()); },
+    async savePrompt(prompt) { 
+      const res = await fetch('/api/prompt', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt})});
+      if(!res.ok) throw new Error(await res.text());
+      return res.json();
+    }
+  };
+
+  let currentSessionId = null;
+  let currentSessionTaken = false;
+
+  function el(id){ return document.getElementById(id); }
+  function renderSessions(list){
+    const c = el('sessions');
+    c.innerHTML = '';
+    list.forEach(s => {
+      const d = document.createElement('div');
+      d.className = 'item' + (currentSessionId===s.id ? ' active' : '');
+      const when = new Date(s.created_at*1000).toLocaleString();
+      const tag = s.taken_by_admin ? `<span class='pill' style='margin-left:6px;background:#1d2a0f;border-color:#2a662a;'>tomada</span>` : '';
+      d.innerHTML = `<div><strong>${s.title || 'Conversación'}</strong>${tag}</div><div class="muted">${when}</div>`;
+      d.onclick = async ()=>{ 
+        currentSessionId = s.id; 
+        const info = await api.sessionInfo(currentSessionId); 
+        currentSessionTaken = !!info.taken_by_admin; 
+        updateSessionPill(); 
+        await loadMessages(); 
+        renderSessions(await api.listSessions()); 
+      };
+      c.appendChild(d);
+    });
+  }
+  function updateSessionPill(){ 
+    el('lbl-session').textContent = currentSessionId ? ('sesión ' + currentSessionId.slice(0,8)) : 'sin sesión'; 
+    el('lbl-taken').textContent = currentSessionTaken ? 'tomada por admin' : 'libre';
+    el('btn-toggle-take').textContent = currentSessionTaken ? 'Liberar' : 'Tomar';
+  }
+  function addMsg(role, content){
+    const m = document.createElement('div');
+    m.className = 'msg ' + role;
+    m.textContent = content;
+    el('messages').appendChild(m);
+    el('messages').scrollTop = el('messages').scrollHeight;
+  }
+  async function loadMessages(){
+    el('messages').innerHTML = '';
+    if(!currentSessionId) return;
+    const list = await api.getMessages(currentSessionId);
+    list.forEach(m => addMsg(m.role, m.content));
+  }
+  async function refreshDocs(){
+    const docs = await api.listDocs();
+    const c = el('docs'); c.innerHTML = '';
+    docs.forEach(d => {
+      const item = document.createElement('div');
+      item.className = 'item';
+      const when = new Date(d.created_at*1000).toLocaleString();
+      item.innerHTML = `<div>${d.filename}</div><div class='muted'>${when}</div>`;
+      c.appendChild(item);
+    });
+  }
+
+  // Events
+  el('btn-new').onclick = async ()=>{ currentSessionId = null; currentSessionTaken = false; updateSessionPill(); el('messages').innerHTML=''; };
+  el('btn-toggle-take').onclick = async ()=>{
+    if(!currentSessionId){ alert('Selecciona una sesión primero'); return; }
+    try {
+      const res = await api.takeover(currentSessionId, !currentSessionTaken);
+      currentSessionTaken = !!res.taken_by_admin;
+      updateSessionPill();
+      renderSessions(await api.listSessions());
+    } catch(e){ alert('Error: ' + e.message); }
+  };
+  el('btn-send').onclick = async ()=>{
+    const text = el('inp-message').value.trim();
+    if(!text) return;
+    // Desde el dashboard, el admin escribe. No debe responder el LM.
+    addMsg('admin', text);
+    el('inp-message').value='';
+    el('btn-send').disabled = true;
+    try {
+      const res = await api.sendChat({ message: text, session_id: currentSessionId, from_admin: true });
+      currentSessionId = res.session_id; 
+      currentSessionTaken = !!res.taken_by_admin;
+      updateSessionPill();
+      // No agregar respuesta del asistente cuando escribe admin
+      renderSessions(await api.listSessions());
+    } catch(e){ alert('Error: ' + e.message); }
+    finally { el('btn-send').disabled = false; }
+  };
+  el('inp-message').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); el('btn-send').click(); }});
+  el('btn-upload').onclick = async ()=>{
+    const f = el('file').files[0];
+    if(!f) return; el('btn-upload').disabled = true;
+    try { await api.ingest(f); await refreshDocs(); alert('Documento ingerido'); }
+    catch(e){ alert('Error: ' + e.message); }
+    finally { el('btn-upload').disabled = false; }
+  };
+  el('btn-save-prompt').onclick = async ()=>{
+    const v = el('ta-prompt').value; el('btn-save-prompt').disabled = true; el('prompt-status').textContent='Guardando...';
+    try { await api.savePrompt(v); el('prompt-status').textContent='Guardado'; setTimeout(()=>el('prompt-status').textContent='', 1500); }
+    catch(e){ el('prompt-status').textContent='Error'; alert('Error: ' + e.message); }
+    finally { el('btn-save-prompt').disabled = false; }
+  };
+
+  // Init
+  (async ()=>{
+    try {
+      const p = await api.getPrompt(); el('ta-prompt').value = p.prompt || '';
+      renderSessions(await api.listSessions());
+      await refreshDocs();
+    } catch(e){ console.warn(e); }
+    updateSessionPill();
+  })();
+</script>
+</body>
+</html>
